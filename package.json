@@ -1,0 +1,21 @@
+{
+  "name": "ops-dashboard",
+  "version": "1.0.0",
+  "description": "Morning dashboard for service usage: what needs attention today.",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify",
+    "dev:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --watch"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}
