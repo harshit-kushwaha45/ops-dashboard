@@ -1,100 +1,177 @@
-# Service health: morning view
+# OPS_DASHBOARD
 
-A one-page dashboard for an operations lead who has ten minutes each morning. It answers three questions, in order:
+A one-page operations dashboard for reviewing service health across 30 days of usage data. It is designed to help an operations lead quickly spot degradation, understand overall health and investigate individual services.
 
-1. **Is anything getting worse?** A banner at the top names any service whose error rate or latency jumped this week compared with last week.
-2. **How are we doing overall?** Three numbers: error rate, slowest service, total cost.
-3. **Where exactly?** A daily error-rate chart and a sortable per-service table. Click a row to focus on that service.
+## What the dashboard shows
 
-![Dashboard](docs/screenshot.png)
+The page is organised around three questions:
 
-## Run it
+1. **Is anything getting worse?** A banner identifies services whose error rate or latency has increased significantly compared with the previous seven-day period.
+2. **How are we doing overall?** Summary metrics show the overall error rate, the slowest service and total cost.
+3. **Where exactly is the problem?** A daily error-rate chart and a sortable per-service table help narrow down an issue. Selecting a table row focuses the dashboard on that service.
 
-Needs Node 20 or newer. Running it needs no `npm install`.
+Other features include:
+
+- Filter by service and date range.
+- Search services.
+- Sort the service table.
+- Light and dark themes, using the operating-system preference by default and remembering the user's choice.
+- A data-quality section that explains records that were corrected, excluded or quarantined.
+- Graceful chart fallback: if the Chart.js CDN is unavailable, the rest of the dashboard remains usable.
+
+## Run locally
+
+**Requirements:** Node.js 20 or newer.
+
+Clone the repository, open its directory, and run:
 
 ```bash
-npm start      # http://localhost:3000
-npm test       # 25 tests
+npm start
 ```
 
-Styling is Tailwind CSS v4. The compiled `public/styles.css` is committed, so the app runs without a build step. To change styles:
+Then open [http://localhost:3000](http://localhost:3000).
+
+No `npm install` is needed to run the application. The compiled Tailwind CSS file is committed at `public/styles.css`.
+
+Run the test suite with:
+
+```bash
+npm test
+```
+
+The test suite contains 25 tests and uses Node's built-in test runner.
+
+### Updating styles
+
+To rebuild the committed CSS after changing the Tailwind source:
 
 ```bash
 npm install
-npm run dev:css    # rebuilds on save (or npm run build:css once)
+npm run dev:css
 ```
 
-The chart loads Chart.js from a CDN. If you're offline, the chart is skipped and everything else still works.
+`npm run dev:css` watches for changes. For a one-time production CSS build, run:
 
-There's a light/dark toggle in the header. It starts from your OS setting and remembers your choice.
-
-## How it's built
-
-```
-lib/clean.js     load + validate + clean the JSON, returns { rows, issues, quarantined }
-lib/metrics.js   pure functions: totals, per-service summary, daily series, degradation
-server.js        plain Node http server, cleans once at startup
-public/          one page, vanilla JS, compiled Tailwind CSS
-src/styles.css   Tailwind source (theme, dark variant, a few shared component classes)
-test/            node:test, covering cleaning, metrics and the API
+```bash
+npm run build:css
 ```
 
-API:
+The chart uses Chart.js from a CDN. An internet connection is needed for the chart; the dashboard's other features still work offline.
 
-| Endpoint | What it returns |
-|---|---|
-| `GET /api/usage?service=&from=&to=` | cleaned rows |
-| `GET /api/summary?service=&from=&to=` | KPIs, per-service table, daily series, alerts, data issues |
+## Project structure
 
-An unknown service or a malformed date returns `400` with a readable message. A `from` later than `to` returns an empty result rather than an error.
+```text
+lib/
+  clean.js       Load, validate and clean the source JSON
+  metrics.js     Pure functions for totals, service summaries,
+                 daily series and degradation detection
 
-## Data issues I found and what I did
+public/
+  ...            Dashboard page, browser-side JavaScript and compiled CSS
 
-| Issue | What I did | Why |
-|---|---|---|
-| `payments-api` on 12 Oct appears twice, identical | Dropped the copy | Otherwise that day counts double |
-| `search` on 9 Oct has cost `-130.28` | Kept the row, set cost to null, left it out of cost totals | It's probably a refund or credit line, but the real cost is unknown. Flipping the sign would invent a number |
-| `p95_ms` is null for `media-resize` 5 Oct and `auth-api` 15 Oct | Kept the rows, left them out of latency figures, shown as "—" | Requests and errors for those days are still valid |
-| `Payments-API` on 19 Oct | Quarantined | Lowercased, it clashes with the real `payments-api` row that day. Its numbers (588k requests, 46 ms) look like `web-gateway`, which has no row that day. That's a likely explanation, not a certain one, so it stays out of every total |
-| `web-gateway` has no row for 19 Oct | Left as a gap | Same root cause as above |
-| Rows are out of date order (`ledger` 25 Oct comes after the 26 Oct rows) | Sorted | Charts and windows depend on order |
+src/
+  styles.css     Tailwind CSS source, theme configuration and shared classes
 
-Every issue is listed on the page under **Data quality**.
+test/
+  ...            Tests for data cleaning, metrics and API behaviour
 
-The cleaner also guards against problems this file doesn't have: invalid dates, missing or non-numeric counts, negative counts, errors greater than requests, rows that aren't objects, and casing slips that don't clash with anything (those get renamed). Any such row is quarantined and logged instead of crashing the server.
+server.js        Node HTTP server; cleans the source data at startup
+```
 
-## How "getting worse" is decided
+The application uses a small Node.js HTTP server and a single-page frontend. It does not require a database: the supplied JSON file is the data source, and the server loads and cleans it once at startup.
 
-The last 7 days are compared with the 7 days before them. A service is flagged when:
+## API
 
-- its error rate is at least **1.5×** last week's **and** up by at least **0.5 percentage points**, or
-- its median p95 is at least **1.5×** last week's.
+### `GET /api/usage`
 
-Some details:
-- **Rates, not counts.** Weekends carry about 40% of weekday traffic, so raw error counts drop every Saturday. The rate doesn't.
-- **Error rate is summed** (total errors ÷ total requests), not an average of daily rates, so a quiet Sunday doesn't weigh as much as a busy Tuesday.
-- **The 0.5 pp floor** stops a service going from 0.01% to 0.02% from setting off an alert.
-- **Median p95** instead of the mean, so one bad day doesn't decide the verdict.
-- A service needs at least 4 days of data in each window before it's judged.
+Returns cleaned usage records.
 
-On this data only **search** is flagged: errors 2.70% vs 0.84%, p95 1.10 s vs 264 ms. The tests check that nothing else is flagged.
+Supported query parameters:
+
+| Parameter | Description |
+| --- | --- |
+| `service` | Return records for one service. |
+| `from` | Include records on or after this date. |
+| `to` | Include records on or before this date. |
+
+Example:
+
+```text
+/api/usage?service=search&from=2026-10-20&to=2026-10-30
+```
+
+### `GET /api/summary`
+
+Returns the dashboard summary for the selected filters, including KPIs, per-service summaries, the daily chart series, degradation alerts and data-quality issues.
+
+It accepts the same `service`, `from` and `to` query parameters.
+
+An unknown service or malformed date returns `400` with a readable error message. If `from` is later than `to`, the API returns an empty result.
+
+## Data quality decisions
+
+The source data contains several inconsistencies. The cleaner handles them explicitly so that questionable records do not silently distort the dashboard.
+
+| Source issue | Handling | Reason |
+| --- | --- | --- |
+| The `payments-api` record for 12 October appears twice with identical values. | Keep one copy and drop the duplicate. | Counting both would double-count that service's usage for the day. |
+| The `search` record for 9 October has a cost of `-130.28`. | Keep the usage record, set its cost to `null` and exclude it from cost totals. | It could represent a credit or refund, but the actual cost is unknown. Changing the sign would assume a value that is not supported by the data. |
+| `p95_ms` is `null` for `media-resize` on 5 October and `auth-api` on 15 October. | Keep each record and omit the missing value from latency calculations; display it as `—`. | The request and error counts are still usable even though latency is unavailable. |
+| A `Payments-API` record appears on 19 October, alongside the regular `payments-api` record. Its 588,035 requests and 46 ms p95 resemble `web-gateway`, which has no record that day. | Quarantine the ambiguous record and leave the `web-gateway` date as a gap. | It may be a mislabeled `web-gateway` record, but that cannot be confirmed from the data alone. Including it under either service could produce misleading metrics. |
+| The `ledger` record for 25 October is out of date order. | Sort records by date before calculating time-based metrics. | Chart series and comparison windows need chronological ordering. |
+
+The dashboard lists data-quality issues so a reviewer can see what was excluded or adjusted and why.
+
+The cleaner also validates other possible input problems, including invalid dates, non-object rows, missing or non-numeric counts, negative counts, errors greater than requests, and inconsistent service-name casing. Invalid records are quarantined and logged rather than causing the server to fail. A casing variation is normalised when it does not conflict with another record for the same date.
+
+## How degradation is detected
+
+The dashboard compares the selected seven-day period with the seven days immediately before it. A service is flagged when either condition is met:
+
+- Its error rate is at least **1.5 times** the previous period's rate **and** has increased by at least **0.5 percentage points**; or
+- Its median p95 latency is at least **1.5 times** the previous period's median.
+
+A service needs at least four days of data in each period to be evaluated.
+
+A few choices are deliberate:
+
+- **Rates, not raw error counts:** traffic is lower on weekends, so raw counts can fall even when reliability gets worse.
+- **Weighted error rate:** errors are summed and divided by total requests for the period. This avoids giving a quiet day the same weight as a busy day.
+- **Minimum increase:** the 0.5 percentage-point floor avoids alerting on tiny changes such as a rate moving from 0.01% to 0.02%.
+- **Median p95:** using the median makes the comparison less sensitive to one unusually bad day.
+- **Minimum coverage:** requiring at least four days in both periods avoids making a comparison from too little data.
+
+For the supplied dataset, **search** is the only service flagged. Its error rate increases from **0.84% to 2.70%**, and its median p95 latency increases from **264 ms to 1.10 s**.
 
 ## Assumptions
 
-- "Today" is the last date in the data (30 Oct). Choosing a "To" date moves the comparison back to that date.
-- The thresholds (1.5×, 0.5 pp, 7 days) are reasonable starting points, not tuned against real incident history.
-- Each service runs in one region. The table shows that region, but the data isn't grouped by it.
+- The latest date present in the dataset is treated as “today” (30 October 2026). Selecting a different `to` date moves the comparison window to that date.
+- The seven-day window, 1.5x multiplier and 0.5 percentage-point threshold are sensible starting points for this dataset, not thresholds calibrated against a real incident history.
+- Each service is assumed to run in one region. The region is shown in the table, but metrics are not grouped by region.
+- The suspected 19 October `Payments-API` mislabel is not corrected automatically because the source data does not prove which service it belongs to.
 
-## One thing I'd change
+## Tests
 
-Validate at ingest, not at read time. The 19 Oct row should have been rejected when it was written, and someone who owns the data should confirm whether it really belongs to `web-gateway`. A dashboard that has to guess at its own inputs will eventually guess wrong.
+Run:
 
-With more time I'd also add cost per 1,000 requests to spot efficiency changes, and compare each KPI with the previous period.
+```bash
+npm test
+```
 
-## Where I stopped
+The tests cover data cleaning, metric calculations and API behaviour, including the handling of the data issues described above and the degradation alert logic.
 
-The core and all three stretch goals are done. Not built: KPI change versus the previous period, and weekend shading on the chart.
+## What I would improve next
 
-## How I used Codex
+The first improvement would be to validate records at ingestion rather than waiting until the dashboard loads them. The ambiguous 19 October record should be rejected or sent for review when it is written, and the owner of the source data should confirm whether it belongs to `web-gateway`.
 
-<!-- Write this yourself: what you asked for, what you pushed back on, what you caught. -->
+With more time, I would also add:
+
+- KPI changes compared with the previous period.
+- Cost per 1,000 requests to make service-efficiency changes easier to spot.
+- Weekend shading on the daily chart.
+
+## Deployment
+
+The application can be deployed to a Node.js hosting provider. Add the public deployment URL here once the service is live:
+
+**Live demo:** _Add deployment URL_
